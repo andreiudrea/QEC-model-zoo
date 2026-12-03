@@ -1,0 +1,9 @@
+experiment_name: inference_tabm_history
+dataset_id: datasets/croissant/01_dicarlo_history.json
+experiment_type: inference
+decoder_type: full-decoder
+random_seed: 42
+repetitions: 1
+decoder_configs:
+- param_path: experiments/model_checkpoints/train_tabm_history/tabm/params.yaml
+  checkpoint_path: experiments/model_checkpoints/train_tabm_history/tabm/checkpoint_best.pt

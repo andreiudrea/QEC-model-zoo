@@ -106,6 +106,116 @@ class CroissantDataLoader(BaseDataLoader):
         self.raw_val_df = get_raw_df_from_shot_ids(df_raw, val_shot_ids)
         self.raw_test_df = get_raw_df_from_shot_ids(df_raw, test_shot_ids)
 
+        if self.croissant_metadata.get("boundaryHistory", False):
+            self._add_boundary_history()
+
+    def _add_boundary_history(self):
+        window = 8
+
+        channels = [
+            "defect1",
+            "defect2",
+            "leak_z1",
+            "leak_z2",
+        ]
+
+        names = [
+            f"history_{boundary}_{r}_{channel}"
+            for boundary in ("first", "last")
+            for r in range(window)
+            for channel in channels
+        ]
+
+        for split in ("train", "val", "test"):
+            print(f"Adding boundary history to {split}...")
+
+            df = getattr(self, f"_{split}_df")
+            raw = getattr(self, f"raw_{split}_df")
+
+            shot_index = pd.Index(df[self.shot_column])
+
+            assert shot_index.is_unique
+
+            lengths = df[self.num_rounds_column].to_numpy(
+                dtype=np.int32
+            )
+
+            history = np.full(
+                (len(df), 2 * window, len(channels)),
+                -1,
+                dtype=np.int8,
+            )
+
+            counts = np.zeros(len(df), dtype=np.int32)
+
+            chunk_size = 500_000
+
+            for start in range(0, len(raw), chunk_size):
+                chunk = raw.iloc[start:start + chunk_size]
+
+                rows = shot_index.get_indexer(
+                    chunk[self.shot_column]
+                )
+
+                rounds = chunk[
+                    self.croissant_metadata["rawRoundColumn"]
+                ].to_numpy(dtype=np.int32)
+
+                assert np.all(rows >= 0)
+                assert np.all(rounds >= 0)
+                assert np.all(rounds < lengths[rows])
+
+                values = chunk[channels].to_numpy()
+                assert np.isin(values, [0, 1]).all()
+                values = values.astype(np.int8)
+
+                np.add.at(counts, rows, 1)
+
+                # First eight rounds
+                first = rounds < window
+
+                history[
+                    rows[first],
+                    rounds[first],
+                    :
+                ] = values[first]
+
+                # Last eight rounds, indexed from the end
+                distance = lengths[rows] - 1 - rounds
+                last = distance < window
+
+                history[
+                    rows[last],
+                    window + distance[last],
+                    :
+                ] = values[last]
+
+            assert np.array_equal(counts, lengths)
+
+            flattened = history.reshape(len(df), -1)
+
+            extra = pd.DataFrame(
+                flattened,
+                index=df.index,
+                columns=names,
+            )
+
+            augmented = pd.concat([df, extra], axis=1)
+
+            setattr(self, f"_{split}_df", augmented)
+
+            print(
+                f"{split}: added {len(names)} history features"
+            )
+
+        self.croissant_metadata[
+            "featureGroupsMapping"
+        ]["boundary_history"] = names
+
+        self.croissant_metadata[
+            "variableMeasured"
+        ].append("boundary_history")
+
     def get_feature_columns(
         self,
         feature_groups: List[str] | None = None,

@@ -1,0 +1,9 @@
+experiment_name: train_tabm_history
+dataset_id: datasets/croissant/01_dicarlo_history.json
+experiment_type: train
+decoder_type: full-decoder
+random_seed: 42
+decoder_configs:
+- params_path: custom_training_configs/model_tabm_history.yaml
+  params_save_path: experiments/model_checkpoints/train_tabm_history/tabm/params.yaml
+  checkpoint_save_path: experiments/model_checkpoints/train_tabm_history/tabm/checkpoint_best.pt

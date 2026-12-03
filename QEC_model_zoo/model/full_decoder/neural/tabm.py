@@ -58,6 +58,19 @@ class TabMClassifier(BaseClassifier, nn.Module):
             weight_decay=weight_decay,
         )
 
+        use_scheduler = self.params.get("use_scheduler", False)
+
+        scheduler = None
+
+        if use_scheduler:
+            scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+                opt,
+                mode="min",
+                factor=0.5,
+                patience=3,
+                min_lr=1e-6,
+            )
+
         has_val = X_val is not None and y_val is not None
 
         if verbose:
@@ -107,12 +120,27 @@ class TabMClassifier(BaseClassifier, nn.Module):
                         yb[:, None].expand(B, K).reshape(-1),
                     )
                 else:
-                    logits = yk.squeeze(-1)  # (B, K)
+                    logits = yk.squeeze(-1)
+                    targets = yb.float()
 
-                    loss = nn.functional.binary_cross_entropy_with_logits(
+                    member_loss = nn.functional.binary_cross_entropy_with_logits(
                         logits,
-                        yb.float()[:, None].expand_as(logits),
+                        targets[:, None].expand_as(logits),
                     )
+
+                    alpha = float(self.params.get("ensemble_loss_weight", 0.0))
+
+                    if alpha > 0:
+                        ensemble_probs = torch.sigmoid(logits).mean(dim=1)
+
+                        ensemble_loss = nn.functional.binary_cross_entropy(
+                            ensemble_probs,
+                            targets,
+                        )
+
+                        loss = (1 - alpha) * member_loss + alpha * ensemble_loss
+                    else:
+                        loss = member_loss
 
                 loss.backward()
                 opt.step()
@@ -144,6 +172,9 @@ class TabMClassifier(BaseClassifier, nn.Module):
             # ---------------------------------------------------------
             # Early stopping on BALANCED ACCURACY
             # ---------------------------------------------------------
+            if scheduler is not None:
+                scheduler.step(monitored_loss)
+
             improved = monitored_loss < best_loss
 
             if improved:
